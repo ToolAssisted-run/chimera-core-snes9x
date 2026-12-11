@@ -181,6 +181,22 @@ else
 	report "keybinds" FAIL "run did not report OK (see tests/work/keys.log)"
 fi
 
+# --- a Turbo seek runs frames without drawing them and stores states on the
+# way: each must be the same bytes as a state stored after the same frames
+# drawn (the picture handed out and the drawing switch are in no state) ---
+tdir="$work/turbo"
+rm -rf "$tdir" && mkdir -p "$tdir" && cp "$rom" "$tdir/"
+tgame="$tdir/$(basename "$rom")"
+"$crun" --new-project "$tdir/none.chimeraProject" "$package" "$tgame" > "$tdir/make.log" 2>&1 &&
+	"$crun" --project "$tdir/none.chimeraProject" "$package" --files "$tdir" --frames 300 --record "$tdir/idle.txt" >> "$tdir/make.log" 2>&1 &&
+	"$crun" --new-project "$tdir/idle.chimeraProject" "$package" "$tgame" "$tdir/idle.txt" >> "$tdir/make.log" 2>&1
+"$crun" --project "$tdir/idle.chimeraProject" "$package" --files "$tdir" --check-turbo-states 100,200,300 > "$tdir/check.log" 2>&1
+if [ $? -eq 0 ] && [ "$(grep -c ': the same' "$tdir/check.log")" = 3 ]; then
+	report "engine:turbo-states" PASS "states at frames 100, 200 and 300 are the same bytes drawn or not"
+else
+	report "engine:turbo-states" FAIL "$(sed -n 's/^turbo-states   0x[0-9a-f]*, //p' "$tdir/check.log" | awk '!seen[$0]++' | head -2 | paste -sd';' -) (see tests/work/turbo/check.log)"
+fi
+
 echo
 echo "$ok ok, $failed failed"
 [ "$failed" -eq 0 ]

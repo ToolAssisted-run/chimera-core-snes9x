@@ -86,18 +86,25 @@ static const int kColToBtn[BTN_PER_PAD] = { 4, 5, 6, 7, 2, 3, 1, 0, 9, 8, 10, 11
 #define DEV_JUSTIFIER 5
 static unsigned snes_devices[2];
 
-/* ---- video: RGB565 -> opaque BGRA, the author's blit verbatim ---- */
-static uint32_t g_videoOut[MAX_SNES_WIDTH * MAX_SNES_HEIGHT];
+/* ---- video: RGB565 -> opaque BGRA, the author's blit verbatim. The BGRA
+ * picture handed out is in no savestate: a Turbo seek runs frames without
+ * drawing them, and a state stored on the way must be the same bytes as one
+ * stored after the same frames drawn. Every frame drawn converts the whole
+ * picture again and nothing reads it back, so it is only output. ---- */
+ECL_INVISIBLE static uint32_t g_videoOut[MAX_SNES_WIDTH * MAX_SNES_HEIGHT];
 static int g_vwidth = SNES_WIDTH, g_vheight = SNES_HEIGHT;
 static int actual_width = SNES_WIDTH, actual_height = SNES_HEIGHT;
 
-/* Turbo. Snes9x has carried a render-off path since its frame-skipping days and
- * keeps it honest: RenderLine's else branch still runs SetupOBJ and still ORs
- * the sprite range/time-over flags into PPU.RangeTimeOver, which is what $213E
- * reads, so the 65816 sees the same machine either way. ECL_INVISIBLE because
- * this is the frontend's policy for the moment, not part of the machine: the
- * PPU's own copy of the flag is inside the savestate, which is why FrameAdvance
- * re-asserts it from here every frame. */
+/* Turbo: while off, the picture is not converted to BGRA. Snes9x's own
+ * render-off path (IPPU.RenderThisFrame, from its frame-skipping days) is not
+ * taken: the 65816 sees the same machine either way, but the renderer's own
+ * memory - its line records, its tile and colour caches, the screen it draws
+ * into, the flags saying what changed since the last frame drawn - is then not
+ * the same, and a state stored in a Turbo seek would not be the bytes of one
+ * stored on the same frame played. The next frame drawn reads some of it (the
+ * flags, the caches), so it stays in the state and the PPU draws every frame.
+ * ECL_INVISIBLE because this is the frontend's policy for the moment, not part
+ * of the machine. */
 ECL_INVISIBLE static int g_render = 1;
 static bool use_overscan = false;
 
@@ -437,7 +444,7 @@ ECL_EXPORT void FrameAdvance(uint64_t packed)
 	report_buttons();
 
 	g_inputRead = 0;
-	IPPU.RenderThisFrame = g_render ? TRUE : FALSE;
+	IPPU.RenderThisFrame = TRUE;
 	S9xMainLoop();
 	S9xLandSamples();
 
@@ -448,8 +455,10 @@ ECL_EXPORT void FrameAdvance(uint64_t packed)
 	g_nsamples = (int)(avail / 2);
 
 	/* RGB565 -> opaque BGRA (the author's blit, channel math verbatim). In turbo
-	 * the PPU produced no lines, so there is nothing to convert and the buffer
-	 * keeps the last frame that was drawn. */
+	 * nothing is converted and the buffer keeps the last frame that was drawn;
+	 * the size is the frame's, drawn or not. */
+	g_vwidth = actual_width;
+	g_vheight = actual_height;
 	if (g_render)
 	{
 		const uint16_t *src = GFX.Screen;
@@ -467,8 +476,6 @@ ECL_EXPORT void FrameAdvance(uint64_t packed)
 			}
 			src += vinc;
 		}
-		g_vwidth = actual_width;
-		g_vheight = actual_height;
 	}
 }
 

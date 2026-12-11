@@ -137,3 +137,35 @@ Same commands as the sibling repos; the guest needs miniBox's C++ toolchain
   so Init now prints one greppable "[snes9x] MSU1 present/absent" line per
   boot and the gate witnesses detection through it (the opera randomSeed
   precedent). tests/gen-msu1.py synthesizes a deterministic pack.
+
+## 2026-12-11: Turbo skips only the picture's conversion (Chimera's turbo states check)
+
+Chimera's Turbo seek runs frames without drawing them
+(`SetRenderingEnabled(0)`) and stores states on the way. A state stored on
+such a frame must be the same bytes as one stored on the same frame played
+with every frame drawn, or TAStudio's state history check reports it as bad.
+
+Two things differed. The BGRA picture handed out (`g_videoOut`) was in
+memory a state holds; it is now `ECL_INVISIBLE`, since every frame drawn
+converts the whole picture again and nothing reads it back, and its size is
+now set on every frame. And turbo used Snes9x's own frame-skip path
+(`IPPU.RenderThisFrame` off), under which the 65816 sees the same machine but
+the renderer's own memory does not stay the same: its line records
+(`LineData`, `line_brightness`), `GFX`, `BG`, `IPPU`, and 22 places more
+that the check counted without listing them. The next frame drawn reads
+some of that (Snes9x's flags saying what changed since the last frame
+drawn, its caches), so it cannot leave the state; the PPU now draws every frame and turbo skips only the
+conversion to BGRA. A state at frame 200 of the test below, every frame
+drawn, went from 1,270,662 to 1,037,190 bytes. The cost: 20,000 undrawn
+frames of the test cartridge's title screen took 11.6 seconds against 10.0
+before (16.3 drawn), on a shared, loaded machine.
+
+The owner decided that every core's test script runs Chimera's check for
+this (user-decided, 2026-12-10): `engine:turbo-states` in
+`waterbox/tests/run-frontend.sh` records 300 idle frames of the test
+cartridge (Christmas Craze) into a project and compares the states at frames
+100, 200 and 300 stored drawn and not drawn (`chimera-run
+--check-turbo-states`, about a second). Before the change it found 30
+places, among them `line_brightness`, `LineMatrixData`, `LineData`, `BG`,
+`GFX` and `IPPU`; with only `g_videoOut` put back, broken on purpose, it
+failed again and named `g_videoOut`.
